@@ -82,14 +82,22 @@ Radios Chrome, Firefox, Safari, Internet Explorer (**disabled**). Result `Select
 Three forms, each with an accessible name:
 
 - `form "Registration Form"` — `Email`, `Age`, `Create account`.
-  Empty → `Email address is required.`, `Age is required.`; age 17 →
-  `You must be between 18 and 100 years old.`; `taken@example.com` → server error (Phase 3).
+  Empty → `Email address is required.`, `Age is required.`; malformed email →
+  `Please enter a valid email address.`; age outside **18–100 inclusive** →
+  `You must be between 18 and 100 years old.` Invalid fields get `aria-invalid="true"` and a
+  red border `rgb(198, 40, 40)`.
+  Valid → `POST /api/register` `{email, age}` → 201 and `data-testid="validation-result"`
+  (`role=status`, outside the form) `Form submitted successfully`.
+  `taken@example.com` → 409 `{"error":"An account with this email already exists"}` →
+  alert `An account with this email already exists.`
 - `form "Sign-up with live checks"` — username checked on blur via
-  `GET /api/usernames/:name` → `{"username","available"}`. Hint `admin is already taken.` /
-  `<name> is available.` Password rules listitems `Not met: …` → `Met: …`.
-  `Sign up` disabled until valid.
-- `form "Browser validation"` — native constraint validation: `Team name` (required),
-  `Team size` (required, number 2–50), `Website (optional)` (type url).
+  `GET /api/usernames/:name` → `{"username","available"}`. Hint (via `aria-describedby`)
+  `admin is already taken.` / `<name> is available.` Password rule listitems
+  `○ Not met: …` → `✓ Met: …` as you type. Password mismatch shows no message; `Sign up` just
+  stays disabled. Success → `Welcome, <username>!`.
+- `form "Browser validation"` — native constraint validation: `Team name` (required,
+  minlength 3), `Team size` (required, number 2–50), `Website (optional)` (type url).
+  Valid → status `Team <name> created`.
 
 ## Browser interactions
 
