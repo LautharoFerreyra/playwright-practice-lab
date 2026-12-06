@@ -34,7 +34,7 @@ export default tseslint.config(
       'playwright/no-wait-for-selector': 'error',
       'playwright/no-networkidle': 'error',
       // Requirement: stable locators, no fragile XPath / raw element handles.
-      'playwright/no-raw-locators': ['warn', { allowed: ['iframe', '[role=dialog]'] }],
+      'playwright/no-raw-locators': ['warn', { allowed: ['.test-card'] }],
       'playwright/no-element-handle': 'error',
       'playwright/no-eval': 'error',
       'playwright/no-force-option': 'error',

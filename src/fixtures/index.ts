@@ -6,6 +6,10 @@ import { DropdownPage } from '../pages/forms/DropdownPage';
 import { CheckboxesPage } from '../pages/forms/CheckboxesPage';
 import { RadioButtonsPage } from '../pages/forms/RadioButtonsPage';
 import { ValidationPage } from '../pages/forms/ValidationPage';
+import { JavaScriptDialogsPage } from '../pages/browser/JavaScriptDialogsPage';
+import { ModalsPage } from '../pages/browser/ModalsPage';
+import { WindowsPage } from '../pages/browser/WindowsPage';
+import { IframePage } from '../pages/browser/IframePage';
 
 /**
  * Page objects available to every test as fixtures:
@@ -25,6 +29,11 @@ interface PageObjects {
   checkboxesPage: CheckboxesPage;
   radioButtonsPage: RadioButtonsPage;
   validationPage: ValidationPage;
+  // Browser interactions
+  jsDialogsPage: JavaScriptDialogsPage;
+  modalsPage: ModalsPage;
+  windowsPage: WindowsPage;
+  iframePage: IframePage;
 }
 
 /** Builds a fixture that wraps the test's `page` in the given page object. */
@@ -42,6 +51,10 @@ export const test = base.extend<PageObjects>({
   checkboxesPage: pageObject(CheckboxesPage),
   radioButtonsPage: pageObject(RadioButtonsPage),
   validationPage: pageObject(ValidationPage),
+  jsDialogsPage: pageObject(JavaScriptDialogsPage),
+  modalsPage: pageObject(ModalsPage),
+  windowsPage: pageObject(WindowsPage),
+  iframePage: pageObject(IframePage),
 });
 
 export { expect } from '@playwright/test';

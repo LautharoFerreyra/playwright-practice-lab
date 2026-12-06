@@ -22,6 +22,18 @@ export abstract class BasePage {
   }
 
   /**
+   * One exercise card, found by its heading.
+   *
+   * Cards are plain `<div class="test-card">` with no role or accessible name, so a heading
+   * filter is the most stable way to scope to one. This is the only place that knows the class.
+   */
+  protected card(heading: string): Locator {
+    return this.main
+      .locator('.test-card')
+      .filter({ has: this.page.getByRole('heading', { name: heading, exact: true, level: 2 }) });
+  }
+
+  /**
    * Navigation is explicit (not done by the fixture) so a test can prepare the page first —
    * e.g. `page.clock.install()` or `page.route()` must happen *before* the page loads.
    */

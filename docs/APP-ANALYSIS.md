@@ -101,40 +101,61 @@ Three forms, each with an accessible name:
 
 ## Browser interactions
 
+Each exercise card is a plain `<div class="test-card">` with no role or accessible name, so page
+objects scope to a card through its `h2` heading (`BasePage.card()`); every card has its own
+`role=status` result.
+
 ### `/dialogs/javascript` (native dialogs)
 
-| Trigger          | Dialog                                                                | Result (`role=status`)                                  |
-| ---------------- | --------------------------------------------------------------------- | ------------------------------------------------------- |
-| `Alert`          | alert `This is an alert dialog`                                       | —                                                       |
-| `Confirm`        | confirm `Do you want to continue?`                                    | —                                                       |
-| `Prompt`         | prompt `What is your name?` default `Guest`                           | `Hello, <name>`                                         |
-| row `Delete`     | confirm `Delete <file>? This cannot be undone.`                       | `<file> deleted`                                        |
-| `Delete account` | confirm `Delete your account?` → prompt `Type DELETE to confirm.`     | `Account kept: confirmation did not match` (wrong text) |
-| `Start session`  | after ~2 s confirm `Your session is about to expire. Stay signed in?` | `Session extended`                                      |
-| Notes + unsaved  | `beforeunload`                                                        | test id `save-state`                                    |
+| Trigger          | Dialog                                                                | Result (`role=status`)                                         |
+| ---------------- | --------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `Alert`          | alert `This is an alert dialog`                                       | `Alert was displayed`                                          |
+| `Confirm`        | confirm `Do you want to continue?`                                    | `Confirm accepted` / `Confirm dismissed`                       |
+| `Prompt`         | prompt `What is your name?`, default `Guest`                          | `Hello, <name>` / `Prompt dismissed`                           |
+| row `Delete`     | confirm `Delete <file>? This cannot be undone.`                       | `<file> deleted` (row removed) / `Kept <file>`                 |
+| `Delete account` | confirm `Delete your account?` → prompt `Type DELETE to confirm.`     | `Account deleted` / `Account kept: confirmation did not match` |
+| `Start session`  | after ~2 s confirm `Your session is about to expire. Stay signed in?` | `Session extended` / `Signed out: session expired`             |
+| Notes typed      | `beforeunload` on close/reload                                        | test id `save-state`: `Unsaved changes` → `All changes saved`  |
+
+- Unhandled dialogs are auto-dismissed by Playwright (confirm → `Confirm dismissed`).
+- `dialog.accept()` without text on a prompt submits an **empty string** (`Hello, stranger`), not
+  the default; pass `dialog.defaultValue()` to accept the default (`Hello, Guest`).
 
 ### `/dialogs/modal`
 
-- `dialog "Rename project"` (native `<dialog>`): `Project name`, `Save`, `Cancel`. Escape →
-  status `Rename cancelled`. Test id `project-name`.
-- `dialog "Invite teammate"` (custom `role=dialog aria-modal`): `Email`, `Role`
-  (Viewer/Editor/Admin), `Send invite`, `Cancel`, `Close`. Escape → `Invite cancelled (Escape)`.
-- `dialog "Edit post"`: `Title`, `Save`, `Cancel`, `Close` (nested-modal flow). Test id `post-title`.
-- Shop: products load async; **random `dialog "Join our newsletter"`** (`Subscribe`, `No thanks`)
-  can appear at any time → handle with `page.addLocatorHandler`. Test id `cart-count`.
+- `dialog "Rename project"` (native `<dialog>`, `showModal()`): focus lands on `Project name`;
+  `Save` → `Project renamed to <name>`; Escape → `Rename cancelled`. While open, the page behind is
+  blocked (a trial click fails with "intercepts pointer events"). Test id `project-name`.
+- `dialog "Invite teammate"` (custom `role=dialog aria-modal`): focus on `Email`; Tab cycles
+  Email → Role → Send invite → Cancel → Close → Email; focus returns to the trigger on close.
+  Empty submit → alert `Enter an email address`. Sending: button `Sending…`, both buttons disabled,
+  then `Invite sent to <email> as <role>`. Escape / Close → `Invite cancelled (Escape|close button)`.
+- `dialog "Edit post"`: unchanged Cancel → `Closed without changes`. Changed Cancel → stacked
+  `dialog "Discard changes?"` (`Discard`, `Keep editing`). Discard → `Changes discarded`;
+  Save → `Post saved: <title>`. Test id `post-title`.
+- Shop: products load async, `Add to cart` → test id `cart-count` (`N items`).
+- **`dialog "Join our newsletter"`** (`Subscribe`, `No thanks`): scheduled **once per page load**,
+  `800 + Math.random() * 1200` ms after the component mounts (seen 2.6–5.4 s after navigation).
+  Not persisted: it comes back on every load. It steals focus when it opens over another modal.
 
 ### `/dialogs/windows`
 
-- `Open help article` → new tab, heading `Help article`.
-- `Open preview window` → popup `/dialogs/new-window-content`, heading `Preview`, `Close window`.
-- `Sign in with Acme ID` → popup `/popups/sign-in/` (`Email`, `Password`, `Allow`, `Deny`).
-  Closing it → status `Sign-in cancelled`.
-- Three report links open tabs; `unread-count` test id syncs across tabs (`Mark all as read`).
+- `Open help article` (`target=_blank`) → new tab `/dialogs/new-tab-content`, heading `Help article`.
+- `Open preview window` → popup `/dialogs/new-window-content`, heading `Preview`; its
+  `Close window` closes it.
+- `Sign in with Acme ID` → popup `/popups/sign-in/` (`Email`, `Password`, `Allow`, `Deny`); opener
+  shows `Waiting for Acme ID…` while open. Allow → popup closes, `Signed in as <email>` + `Sign out`;
+  Deny → `Access denied`; closing the window → `Sign-in cancelled`; Allow with empty fields is
+  blocked by native validation (popup stays open).
+- Report links open tabs `/dialogs/report?name=Sales|Traffic|Support` (heading `<Name> report`,
+  metrics e.g. `Revenue $12,400`).
+- `unread-count` (initially `3`) syncs between tabs of the same context; a new context starts at `3`.
 
 ### `/frames/iframe`
 
-- `iframe[title="Embedded Form"]` (srcdoc): `Name` textbox, `Submit`.
-- `iframe[title="Newsletter signup"]` src `/embeds/newsletter/`: `Email`, `Weekly digest`, `Subscribe`.
+- `iframe[title="Embedded Form"]` (srcdoc): `Name`, `Submit` → status `Hello, <name>`.
+- `iframe[title="Newsletter signup"]` src `/embeds/newsletter/`: `Email`, `Weekly digest`,
+  `Subscribe` → `Subscribed <email> to the weekly digest`.
 
 ## Dynamic elements
 
