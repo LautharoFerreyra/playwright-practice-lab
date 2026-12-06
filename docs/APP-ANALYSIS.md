@@ -161,24 +161,32 @@ objects scope to a card through its `h2` heading (`BasePage.card()`); every card
 
 ### `/dynamic/appear-disappear`
 
-- `Show element` → `delayed-element` `Element appeared!` after 3 s; `Load slowly` → 7 s
-  (> default 5 s expect timeout).
-- `Start loading` → `loading-spinner` status `Loading...` 3 s → `loading-result` `Loading complete!`.
-- `Save draft` → `toast` status `✓ Draft saved`, gone after 3 s.
-- `Remove element` → `disappearing-element` **detached**; `Hide element` → `hidden-element`
-  stays attached with `hidden` attribute.
+- `Show element` → `delayed-element` `Element appeared!` after 3 s; clicking again restarts the
+  timer (proven with `page.clock`). `Load slowly` → `slow-element`
+  `Finally loaded after 7 seconds` after ~7.8 s (> default 5 s expect timeout).
+- `Start loading` → `loading-spinner` (`role=status`) `Loading...` for 3 s → `loading-result`
+  `Loading complete!`.
+- `Save draft` → `toast` `✓ Draft saved`, removed after ~3.4 s.
+- `Remove element` → `disappearing-element` **detached** and the button disabled;
+  `Hide element` → `hidden-element` stays attached with the `hidden` attribute.
+  `Reset both` restores only these two (not the delayed elements).
 
 ### `/dynamic/actionability`
 
-- `Prepare order` → `Submit order` enabled after 2 s → `submit-result` `Order submitted`.
-- `Refresh data` → overlay 2.5 s (Refresh disabled) → `Export` → `export-result` `Report exported`.
-- `Show offer` → `Claim offer` slides in over 1.5 s.
-- `Accept terms` inside `region "Terms and conditions"` (scroll) → `scroll-result` `Terms accepted`.
+- `Submit order` starts disabled (a click times out with "element is not enabled");
+  `Prepare order` → enabled after 2 s → `submit-result` `Order submitted`.
+- `Refresh data` → `div.loading-overlay` (`aria-hidden`, "Refreshing...") covers the panel for
+  2.5 s, Refresh disabled. A normal click on `Export` waits; a **forced click lands on the overlay
+  and does nothing**. Then `export-result` `Report exported`.
+- `Show offer` → `Claim offer` slides in over 1.5 s → `offer-result` `Offer claimed`.
+- `Accept terms` sits at the bottom of `region "Terms and conditions"` (out of view, `scrollTop`
+  0); a click scrolls it into view → `scroll-result` `Terms accepted`.
 
 ### `/dynamic/progress-bar`
 
-`progressbar "Upload progress"` (`aria-valuenow` 0→100, 5 % / 200 ms), `progress-value` text,
-`Start progress`, `Stop` (disabled until started). Done → status `Completed`.
+`progressbar "Upload progress"` (`aria-valuenow` 0→100, 5 % / 200 ms), test ids `progress-value`
+(`N%`) and `progress-result`. Running: `Start progress` disabled, `Stop` enabled.
+Done → `Completed`; stopped → `Stopped at N%`. Starting again restarts from 0.
 
 ## Advanced
 

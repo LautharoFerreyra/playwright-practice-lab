@@ -10,6 +10,9 @@ import { JavaScriptDialogsPage } from '../pages/browser/JavaScriptDialogsPage';
 import { ModalsPage } from '../pages/browser/ModalsPage';
 import { WindowsPage } from '../pages/browser/WindowsPage';
 import { IframePage } from '../pages/browser/IframePage';
+import { AppearDisappearPage } from '../pages/dynamic/AppearDisappearPage';
+import { ActionabilityPage } from '../pages/dynamic/ActionabilityPage';
+import { ProgressBarPage } from '../pages/dynamic/ProgressBarPage';
 
 /**
  * Page objects available to every test as fixtures:
@@ -34,6 +37,10 @@ interface PageObjects {
   modalsPage: ModalsPage;
   windowsPage: WindowsPage;
   iframePage: IframePage;
+  // Dynamic elements
+  appearDisappearPage: AppearDisappearPage;
+  actionabilityPage: ActionabilityPage;
+  progressBarPage: ProgressBarPage;
 }
 
 /** Builds a fixture that wraps the test's `page` in the given page object. */
@@ -55,6 +62,9 @@ export const test = base.extend<PageObjects>({
   modalsPage: pageObject(ModalsPage),
   windowsPage: pageObject(WindowsPage),
   iframePage: pageObject(IframePage),
+  appearDisappearPage: pageObject(AppearDisappearPage),
+  actionabilityPage: pageObject(ActionabilityPage),
+  progressBarPage: pageObject(ProgressBarPage),
 });
 
 export { expect } from '@playwright/test';
