@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { BasePage } from '../BasePage';
 import type { Credentials } from '../../data/users';
+import type { BrowserStorage } from '../../data/rules';
 
 export interface SignInOptions {
   /** "Remember me" stores the session in localStorage instead of sessionStorage. */
@@ -11,8 +12,8 @@ export interface SignInOptions {
 export class SignInPage extends BasePage {
   protected readonly path = '/auth/sign-in';
 
-  /** localStorage / sessionStorage key the app keeps the session under. */
-  static readonly SESSION_STORAGE_KEY = 'qa-playground-session';
+  /** Key the app keeps the session under, in localStorage or sessionStorage. */
+  static readonly SESSION_KEY = 'qa-playground-session';
 
   // Signed-out view
   readonly signInHeading: Locator;
@@ -25,6 +26,7 @@ export class SignInPage extends BasePage {
   // Signed-in view
   readonly accountHeading: Locator;
   readonly statusMessage: Locator;
+  readonly sessionStorageInfo: Locator;
   readonly signOutButton: Locator;
 
   constructor(page: Page) {
@@ -38,6 +40,7 @@ export class SignInPage extends BasePage {
 
     this.accountHeading = this.main.getByRole('heading', { name: 'My Account' });
     this.statusMessage = this.main.getByRole('status');
+    this.sessionStorageInfo = this.main.getByTestId('session-storage');
     this.signOutButton = this.main.getByRole('button', { name: 'Sign out' });
   }
 
@@ -50,5 +53,13 @@ export class SignInPage extends BasePage {
 
   async signOut(): Promise<void> {
     await this.signOutButton.click();
+  }
+
+  /** Whether the session entry exists in the given browser storage of this tab. */
+  async hasStoredSession(storage: BrowserStorage): Promise<boolean> {
+    return this.page.evaluate(([storageName, key]) => window[storageName].getItem(key) !== null, [
+      storage,
+      SignInPage.SESSION_KEY,
+    ] as const);
   }
 }

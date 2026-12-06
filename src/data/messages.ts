@@ -7,6 +7,7 @@ export const AUTH_MESSAGES = {
   loginSuccessful: 'Login successful',
   usernameRequired: 'Username is required.',
   passwordRequired: 'Password is required.',
+  tooManyAttempts: 'Too many failed attempts. Try again in 30 seconds.',
   attemptsLeft: (n: number) => `${n} attempt${n === 1 ? '' : 's'} left`,
   signedInAs: (username: string) => `Signed in as ${username}`,
 } as const;

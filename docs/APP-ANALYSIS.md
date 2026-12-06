@@ -31,18 +31,25 @@ If the site changes, re-verify before changing assertions.
 
 - Credentials: `TedBuckland` / `Alligator3`.
 - With "Remember me": session in **localStorage** key `qa-playground-session`
-  (`Session stored in: localStorage (remembered across tabs and restarts)`). No cookies.
-  Without it: sessionStorage (per brief) → not captured by `storageState()`.
-- Session survives reload.
+  (test id `session-storage` → `localStorage (remembered across tabs and restarts)`). No cookies.
+  New tabs in the same context are signed in.
+- Without it: **sessionStorage** (`sessionStorage (this tab only)`) → new tabs show the sign-in
+  form, and `storageState()` does not capture it.
+- Session survives reload (both modes).
+- No client-side validation (`novalidate`, no `required`): empty or unknown credentials are
+  rejected by the server after ~1 s with the same `Invalid username or password`.
 
 ### `/forms/login` — validation only, no session
 
 - `<form novalidate>`; inputs `#username`, `#password` (`required`, `aria-required`).
-- Empty submit → both inputs `aria-invalid="true"`, alerts `Username is required.` and
+- Empty submit → empty inputs get `aria-invalid="true"`, alerts `Username is required.` /
   `Password is required.`
-- **Three failed attempts disable Username, Password and Login** (30 s lockout per brief).
-- `Show password` toggles `aria-pressed`; password input `type` switches.
-- Wrong-password / success message: rendered outside the `<form>` — exact text to confirm in Phase 2.
+- Result box `data-testid="login-result"`: failure `role=alert` `Invalid username or password`;
+  success `role=status` `Login successful`.
+- Countdown `data-testid="attempts-left"`: `2 attempts left` → `1 attempt left`.
+- Third failure → `Too many failed attempts. Try again in 30 seconds.`; countdown removed;
+  Username, Password and Login disabled. Unlocks after 30 s (works with `page.clock.fastForward`).
+- `Show password` toggles `aria-pressed`; password input `type` switches `password` ↔ `text`.
 
 ## Forms
 
