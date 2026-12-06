@@ -13,6 +13,11 @@ import { IframePage } from '../pages/browser/IframePage';
 import { AppearDisappearPage } from '../pages/dynamic/AppearDisappearPage';
 import { ActionabilityPage } from '../pages/dynamic/ActionabilityPage';
 import { ProgressBarPage } from '../pages/dynamic/ProgressBarPage';
+import { FileUploadPage } from '../pages/advanced/FileUploadPage';
+import { FileDownloadPage } from '../pages/advanced/FileDownloadPage';
+import { ApiPlaygroundPage } from '../pages/advanced/ApiPlaygroundPage';
+import { NetworkMockingPage } from '../pages/advanced/NetworkMockingPage';
+import { UsersApi } from '../api/UsersApi';
 
 /**
  * Page objects available to every test as fixtures:
@@ -41,6 +46,16 @@ interface PageObjects {
   appearDisappearPage: AppearDisappearPage;
   actionabilityPage: ActionabilityPage;
   progressBarPage: ProgressBarPage;
+  // Advanced
+  fileUploadPage: FileUploadPage;
+  fileDownloadPage: FileDownloadPage;
+  apiPlaygroundPage: ApiPlaygroundPage;
+  networkMockingPage: NetworkMockingPage;
+}
+
+interface ApiClients {
+  /** Users API client; every user created through it is deleted after the test, pass or fail. */
+  usersApi: UsersApi;
 }
 
 /** Builds a fixture that wraps the test's `page` in the given page object. */
@@ -50,7 +65,7 @@ const pageObject =
     await use(new PageObject(page));
   };
 
-export const test = base.extend<PageObjects>({
+export const test = base.extend<PageObjects & ApiClients>({
   signInPage: pageObject(SignInPage),
   loginFormPage: pageObject(LoginFormPage),
   inputsPage: pageObject(InputsPage),
@@ -65,6 +80,17 @@ export const test = base.extend<PageObjects>({
   appearDisappearPage: pageObject(AppearDisappearPage),
   actionabilityPage: pageObject(ActionabilityPage),
   progressBarPage: pageObject(ProgressBarPage),
+  fileUploadPage: pageObject(FileUploadPage),
+  fileDownloadPage: pageObject(FileDownloadPage),
+  apiPlaygroundPage: pageObject(ApiPlaygroundPage),
+  networkMockingPage: pageObject(NetworkMockingPage),
+
+  usersApi: async ({ request }, use) => {
+    const usersApi = new UsersApi(request);
+    await use(usersApi);
+    // Teardown runs even when the test failed.
+    await usersApi.cleanup();
+  },
 });
 
 export { expect } from '@playwright/test';

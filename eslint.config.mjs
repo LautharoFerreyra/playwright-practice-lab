@@ -46,7 +46,8 @@ export default tseslint.config(
       'playwright/no-useless-not': 'error',
       'playwright/missing-playwright-await': 'error',
       // Assertions are allowed inside page-object helpers that tests call.
-      'playwright/expect-expect': ['error', { assertFunctionNames: ['expect*', 'assert*'] }],
+      // Helpers named expectXxx() / assertXxx() count as assertions.
+      'playwright/expect-expect': ['error', { assertFunctionPatterns: ['^expect[A-Z]', '^assert[A-Z]'] }],
     },
   },
   {

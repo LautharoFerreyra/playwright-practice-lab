@@ -192,38 +192,55 @@ Done → `Completed`; stopped → `Stopped at N%`. Starting again restarts from 
 
 ### `/forms/file-upload`
 
-- `#file-upload` (label `Choose file`) → `Selected file: <name>`.
-- `#profile-photo` (`accept=image/png,image/jpeg`, ≤ 1 MB): GIF → alert
+- `Choose file` (`#file-upload`) → test id `uploaded-file` `Selected file: <name>`.
+- `Profile photo` (`accept=image/png,image/jpeg`, ≤ 1 MB, checked by the page): valid →
+  `<name> · <size>` + `img "Preview of <name>"` + `Remove photo`; GIF → alert
   `<name> is not a PNG or JPEG image.`; 2 MB PNG → `<name> is 2.0 MB. The limit is 1 MB.`
-- Attachments: hidden multi input; `Add files` opens a file chooser; list `Attachments` with
-  `<name> <size>` + `Remove <name>`, summary `N files · X B`, then `Upload` (server call — Phase 6).
+  (`setInputFiles` bypasses `accept`, so these exercise the page's own checks.)
+- Attachments: hidden `multiple` input behind `Add files` (file chooser) and a `Drop files here`
+  zone (accepts a `drop` event with a `DataTransfer`). List `Attachments` with
+  `Remove <name>`; test id `attachment-summary` `N files · <size>`. More than 5 → alert
+  `You can attach up to 5 files.` and only the first 5 kept.
+- `Upload` → `POST /api/upload` (multipart) → 200
+  `{ files: [{name,size,type}], totalBytes }` → status `Uploaded N files (X bytes)`.
+  **The 2 MB total is enforced only by the server**: 413
+  `{"error":"Uploads are limited to 2 MB in total"}` → alert `Upload failed: …`.
 
 ### `/forms/file-download`
 
-| Trigger                                                           | File                 | Content                                    |
-| ----------------------------------------------------------------- | -------------------- | ------------------------------------------ |
-| `Export users as CSV`                                             | `users.csv`          | header `firstName,lastName,role` + 4 users |
-| Format `JSON` + `Include inactive users` → `Export users as JSON` | `users.json`         | 6 users                                    |
-| link `Download sample report`                                     | `sample-report.txt`  | `Tests run: 128 / Passed: 124 / Failed: 4` |
-| link `Download monthly report` (`/api/reports/monthly`)           | `report-YYYY-MM.txt` | monthly totals                             |
+| Trigger                                                                            | File                 | Content                                           |
+| ---------------------------------------------------------------------------------- | -------------------- | ------------------------------------------------- |
+| `Export users as CSV`                                                              | `users.csv`          | header `firstName,lastName,role` + 4 active users |
+| Format `JSON` + `Include inactive users` → button renamed `Export users as JSON`   | `users.json`         | 6 users (adds Peter Novak, Lena Fischer)          |
+| link `Download sample report` (`/downloads/sample-report.txt`)                     | `sample-report.txt`  | `Tests run: 128`, `Passed: 124`, `Failed: 4`      |
+| link `Download monthly report` (`/api/reports/monthly`, built by the server, ~2 s) | `report-YYYY-MM.txt` | first line `Monthly report YYYY-MM` (same month)  |
 
 ### `/network/api`
 
-| Button                    | Request                                       | Response                                                         |
-| ------------------------- | --------------------------------------------- | ---------------------------------------------------------------- |
-| `GET Users`               | `GET /api/users`                              | 200 `{ users: [3 users] }` → `table "Users returned by the API"` |
-| `GET User 1`              | `GET /api/users/1`                            | 200 user                                                         |
-| `GET Missing User`        | `GET /api/users/999`                          | 404 `{"error":"User not found"}`                                 |
-| `Create user`             | `POST /api/users` `{firstName,lastName,role}` | 201 / 400 `firstName must be a non-empty string`                 |
-| `GET Products — 2s Delay` | `GET /api/products?delay=2000`                | all buttons disabled + status `Loading...`                       |
-| `HTTP 400/404/500`        | `GET /api/status/:code`                       | `{status, message}`                                              |
-| `Reset API data`          | `POST /api/reset`                             | 204                                                              |
+| Button                    | Request                                       | Response                                                                  |
+| ------------------------- | --------------------------------------------- | ------------------------------------------------------------------------- |
+| `GET Users`               | `GET /api/users`                              | 200 `{ users }` → `table "Users returned by the API"` (ID, names, role)   |
+| `GET User 1`              | `GET /api/users/1`                            | 200 user                                                                  |
+| `GET Missing User`        | `GET /api/users/999`                          | 404 `{"error":"User not found"}`                                          |
+| `Create user`             | `POST /api/users` `{firstName,lastName,role}` | 201 user; 400 `firstName must be a non-empty string` / `role is required` |
+| `GET Products — 2s Delay` | `GET /api/products?delay=2000`                | buttons disabled + status `Loading...` until it returns                   |
+| `HTTP 400/404/500`        | `GET /api/status/:code`                       | `{status, message}`                                                       |
+| `Reset API data`          | `POST /api/reset`                             | 204                                                                       |
 
-API data is private per visitor (identification mechanism to confirm in Phase 6 — no cookies seen).
+- The page renders the last response in test ids `api-status` (`HTTP Status: N`) and
+  `api-response` (pretty-printed JSON).
+- `DELETE /api/users/:id` → 204 (not exposed in the UI; used for test cleanup).
+- **"Private to you" means per network client (IP), not per browser**: no cookies, storage or
+  headers are involved, and separate browsers on the same machine see the same users. Parallel
+  tests therefore share this data: tests never assume a fixed user count and never call
+  `/api/reset`; they delete only the users they created.
 
 ### `/network/mocking`
 
-- `Load Products` → `GET /api/products` → `table "Products returned by the API"` (ID, Name, Price; 5 rows).
-- `Search products` + `Search` → `GET /api/products?search=<term>` → `table "Search results"`.
-- `Load notifications` → `GET /api/notifications` → `list "Notifications"`; on failure an error
-  with a retry button (Phase 6).
+- `Load Products` → `GET /api/products` → `table "Products returned by the API"` (ID, Name,
+  Price). Error → test id `products-message` `Request failed with status N`; empty list → no table.
+- `Search products` + `Search` → `GET /api/products?search=<term>` (case-insensitive) →
+  `table "Search results"`; none → `No products found`.
+- `Load notifications` → `GET /api/notifications` → `list "Notifications"`. Failure → alert
+  `Could not load notifications. <reason>` (`Failed to fetch` for an aborted request,
+  `Request failed with status N` for an HTTP error) with a `Retry` button.
