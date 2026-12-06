@@ -18,6 +18,7 @@
     "test:dynamic": "playwright test tests/dynamic",
     "test:advanced": "playwright test tests/advanced",
     "report": "playwright show-report",
+    "report:summary": "node scripts/summarize-results.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",

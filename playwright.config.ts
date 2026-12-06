@@ -18,8 +18,8 @@ export default defineConfig({
   workers: isCI ? 2 : 4,
 
   reporter: isCI
-    ? [['list'], ['html', { open: 'never' }], ['github']]
-    : [['list'], ['html', { open: 'on-failure' }]],
+    ? [['list'], ['html', { open: 'never' }], ['github'], ['json', { outputFile: 'reports/results.json' }]]
+    : [['list'], ['html', { open: 'on-failure' }], ['json', { outputFile: 'reports/results.json' }]],
 
   use: {
     baseURL: process.env.BASE_URL ?? 'https://playwright-playground.com',

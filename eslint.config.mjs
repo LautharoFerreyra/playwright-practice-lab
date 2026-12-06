@@ -6,7 +6,14 @@ import prettier from 'eslint-config-prettier';
 
 export default tseslint.config(
   {
-    ignores: ['node_modules/', 'playwright-report/', 'test-results/', 'playwright/.auth/', 'blob-report/'],
+    ignores: [
+      'node_modules/',
+      'playwright-report/',
+      'test-results/',
+      'playwright/.auth/',
+      'blob-report/',
+      'reports/',
+    ],
   },
   eslint.configs.recommended,
   ...tseslint.configs.strictTypeChecked,

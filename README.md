@@ -9,6 +9,8 @@ It is a portfolio project: **152 tests** across five modules covering authentica
 interactions, dynamic elements and advanced techniques (file transfer, network interception and API
 mocking). Every test is independent, runs in parallel, and uses no hard-coded waits.
 
+📊 **[Latest test report](https://lautharoferreyra.github.io/playwright-practice-lab/)**
+
 | Module               | Tests | Highlights                                                                                 |
 | -------------------- | ----: | ------------------------------------------------------------------------------------------ |
 | Authentication       |    15 | valid / invalid / empty login, logout, session storage, lockout with a fake clock          |
@@ -92,22 +94,51 @@ npm test -- --repeat-each=5                  # stability check
 - **On failure** Playwright keeps a **trace**, a **screenshot** and a **video** in `test-results/`.
   Open a trace with `npx playwright show-trace <path-to-trace.zip>` or from the HTML report to step
   through every action with DOM snapshots, network and console.
-- **In CI** the HTML report is uploaded as the `playwright-report` artifact on every run, and
-  `test-results` (traces, screenshots, videos) when something fails.
+- **In CI** the latest report from `main` is published at
+  **[lautharoferreyra.github.io/playwright-practice-lab](https://lautharoferreyra.github.io/playwright-practice-lab/)**.
+  Every run also keeps it as the `playwright-report` artifact, plus `test-results` (traces,
+  screenshots, videos) when something fails.
+- `npm run report:summary` prints a pass/fail table from the last run (`reports/results.json`).
 
 ## Continuous integration
 
 [`.github/workflows/playwright.yml`](.github/workflows/playwright.yml) runs on every push to `main`,
-on pull requests, on demand, and weekly (to notice changes in the live practice site):
+on pull requests, on demand, and **every weekday at 09:00 UTC** (to notice changes in the live
+practice site):
 
-1. **quality** — `npm ci` and `npm run check`.
-2. **e2e** — installs Chromium with its system dependencies, runs the suite (2 workers, 2 retries)
-   and uploads the artifacts.
+```
+quality ──► e2e ──► deploy-report (GitHub Pages)
+                └─► notify (e-mail)
+```
+
+1. **quality** — `npm ci` and `npm run check` (type-check, lint, format).
+2. **e2e** — installs Chromium with its system dependencies, runs the suite (2 workers, 2 retries),
+   writes a results table to the run page and uploads the artifacts.
+3. **deploy-report** — publishes the HTML report to GitHub Pages (runs on `main` only, also when
+   tests fail; pull requests never replace it).
+4. **notify** — e-mails a summary (counts, failed and flaky tests, links to the report and the run).
+   Scheduled and manual runs always send it; pushes and pull requests only when tests fail.
+
+### Setting up e-mail notifications
+
+The `notify` job skips itself until these repository secrets exist
+(**Settings → Secrets and variables → Actions → New repository secret**):
+
+| Secret          | Value                                                                                                                       |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `MAIL_USERNAME` | The Gmail address that sends the e-mail                                                                                     |
+| `MAIL_PASSWORD` | A Gmail [app password](https://myaccount.google.com/apppasswords) (requires 2-Step Verification), not your account password |
+| `MAIL_TO`       | Recipient(s), comma-separated                                                                                               |
+
+GitHub Pages must use **Settings → Pages → Source: GitHub Actions**.
+
+> GitHub disables scheduled workflows after 60 days without repository activity; re-enable it from
+> the Actions tab if that happens.
 
 ## Project structure
 
 ```
-├── .github/workflows/      # CI pipeline
+├── .github/workflows/      # CI pipeline: checks, tests, report on Pages, e-mail
 ├── docs/
 │   ├── APP-ANALYSIS.md     # verified reference of the application: routes, locators, behaviour
 │   ├── ARCHITECTURE.md     # design, layers, conventions and technical decisions
@@ -123,6 +154,7 @@ on pull requests, on demand, and weekly (to notice changes in the live practice 
 │   ├── setup/              # signs in once and saves the session (storageState)
 │   ├── auth/  forms/  browser/  dynamic/  advanced/
 │   └── smoke.spec.ts
+├── scripts/                # summarize-results.mjs: run summary for CI and e-mail
 ├── playwright.config.ts
 ├── eslint.config.mjs
 └── tsconfig.json
@@ -140,7 +172,7 @@ The tests run against a public site that is not part of this repository. Two con
 
 - Its **API data is shared per network client**, not per browser. Tests that create users delete
   them afterwards and never reset global data, so they can run in parallel safely.
-- If the site changes, tests may fail for reasons unrelated to this code. The weekly CI run exists to
+- If the site changes, tests may fail for reasons unrelated to this code. The scheduled CI run exists to
   detect that early.
 
 ## License

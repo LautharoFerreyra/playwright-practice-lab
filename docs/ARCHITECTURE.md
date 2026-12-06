@@ -136,17 +136,41 @@ same machine therefore share it. The rules that follow from that:
 
 `playwright.config.ts`:
 
-| Setting       | Local                          | CI                               |
-| ------------- | ------------------------------ | -------------------------------- |
-| Workers       | 4                              | 2                                |
-| Retries       | 0                              | 2                                |
-| `forbidOnly`  | no                             | yes                              |
-| Reporters     | list + HTML (opens on failure) | list + HTML + GitHub annotations |
-| Trace / video | kept on failure                | kept on failure                  |
-| Screenshot    | on failure                     | on failure                       |
+| Setting       | Local                                 | CI                                      |
+| ------------- | ------------------------------------- | --------------------------------------- |
+| Workers       | 4                                     | 2                                       |
+| Retries       | 0                                     | 2                                       |
+| `forbidOnly`  | no                                    | yes                                     |
+| Reporters     | list + HTML (opens on failure) + JSON | list + HTML + GitHub annotations + JSON |
+| Trace / video | kept on failure                       | kept on failure                         |
+| Screenshot    | on failure                            | on failure                              |
 
 Timeouts: 30 s per test, 5 s per assertion, 10 s per action, 15 s per navigation.
 Only Chromium runs, by design; adding Firefox or WebKit is one entry in `projects`.
+
+The JSON report (`reports/results.json`) feeds `scripts/summarize-results.mjs`, which writes the
+results table on the CI run page and the body of the notification e-mail.
+
+## CI/CD pipeline
+
+| Job             | When                                        | What                                                       |
+| --------------- | ------------------------------------------- | ---------------------------------------------------------- |
+| `quality`       | every run                                   | `npm run check`; the tests do not start if it fails        |
+| `e2e`           | after `quality`                             | tests, run summary, artifacts                              |
+| `deploy-report` | runs on `main` (push, schedule, manual)     | publishes the HTML report to GitHub Pages, also on failure |
+| `notify`        | schedule / manual always; others on failure | e-mail via Gmail SMTP; skipped if the secrets are not set  |
+
+Design choices:
+
+- **Fail fast, cheap first** — static checks take seconds, so they gate the slower browser job.
+- **A failing report is the most valuable one** — publishing and notifying run with `!cancelled()`,
+  not only on success.
+- **No noise** — pushes only e-mail on failure; the scheduled run always reports, so silence never
+  hides a broken pipeline.
+- **Secrets stay out of the repo** — credentials are repository secrets, and the job degrades to a
+  notice when they are missing (e.g. on forks).
+- **Least privilege** — the workflow is read-only by default; only `deploy-report` gets
+  `pages: write` and `id-token: write`.
 
 ## Code quality
 
