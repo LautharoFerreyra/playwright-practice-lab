@@ -147,6 +147,7 @@ jobs:
 
           # Instructions always come from main, never from the commit under triage.
           git -C .. show origin/main:.github/claude/triage-failure.md > triage-procedure.md
+          git -C .. show origin/main:.claude/skills/triage-pr/SKILL.md > triage-pr-skill.md
 
           {
             echo "# Failure brief"
@@ -189,6 +190,10 @@ jobs:
             done
           } > failure-brief.md
           echo "Brief: $(wc -l < failure-brief.md) lines"
+          # Spec files of the failed tests, re-run with video after a fix.
+          specs=$(grep -h '^- Location:' test-results/*/error-context.md 2>/dev/null \
+            | sed -E 's/^- Location: //; s/:[0-9]+:[0-9]+$//; s#\\#/#g' | sort -u | tr '\n' ' ' || true)
+          echo "specs=$specs" >> "$GITHUB_OUTPUT"
           echo "proceed=true" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@v4
@@ -223,6 +228,7 @@ jobs:
             echo "Failed run: $RUN_URL (id $RUN_ID), branch $BRANCH, commit $SHA."
             echo "PROMPT_EOF"
           } >> "$GITHUB_OUTPUT"
+          echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
       # Same step twice: the action takes exactly one credential, so the one that is set is used.
       - name: Triage with Claude (API key)
@@ -244,3 +250,122 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           prompt: ${{ steps.prompt.outputs.prompt }}
           claude_args: ${{ env.CLAUDE_ARGS }}
+
+      # No tokens: the workflow itself records the evidence once Claude has opened a PR or an issue.
+      # Before = the original failure (video + screenshot from the failed run's artifacts).
+      # After  = the failed specs re-run on the fix branch with video: an independent check that
+      #          does not rely on Claude's own report. Media goes to the `triage-media` branch so
+      #          the PR diff stays code-only, and replaces <!-- triage-evidence --> in the body.
+      - name: Attach videos and screenshots to the PR or issue
+        if: ${{ always() && steps.brief.outputs.proceed == 'true' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          STARTED: ${{ steps.prompt.outputs.started }}
+          SPECS: ${{ steps.brief.outputs.specs }}
+        run: |
+          set -euo pipefail
+          since="${STARTED:-1970-01-01T00:00:00Z}"
+          pr=$(gh pr list -R "$REPO" --label claude-triage --state open --json number,headRefName,createdAt \
+            --jq "[.[] | select(.createdAt >= \"$since\")][0] // empty")
+          issue=$(gh issue list -R "$REPO" --label claude-triage --state open --json number,createdAt \
+            --jq "[.[] | select(.createdAt >= \"$since\")][0].number // empty")
+          if [[ -z "$pr" && -z "$issue" ]]; then
+            echo "::notice::No PR or issue was opened by this triage; no evidence to attach."; exit 0
+          fi
+
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null; }
+          media="$RUNNER_TEMP/media"; mkdir -p "$media"
+          to_gif() {  # 8 fps, 800 px wide, max 20 s, optimised palette: small enough to show inline
+            ffmpeg -loglevel error -y -t 20 -i "$1" \
+              -vf "fps=8,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" -loop 0 "$2"
+          }
+          test_name() { sed -n 's/^- Name: //p' "$1/error-context.md" 2>/dev/null | head -n1 | sed 's/ >> / › /g'; }
+
+          # Before: up to 2 failed tests (first attempts only).
+          before=()
+          while IFS= read -r dir; do
+            (( ${#before[@]} < 2 )) || break
+            n=$(( ${#before[@]} + 1 ))
+            if [[ -f "$dir/video.webm" ]]; then to_gif "$dir/video.webm" "$media/before-$n.gif"; fi
+            shot=$(find "$dir" -maxdepth 1 -name '*.png' | sort | head -n1)
+            if [[ -n "$shot" ]]; then cp "$shot" "$media/before-$n.png"; fi
+            before+=("$(test_name "$dir")")
+          done < <(find ci-artifacts/test-results -mindepth 1 -maxdepth 1 -type d ! -name '*-retry*' 2>/dev/null | sort)
+
+          # After (PR only): re-run the failed specs on the fix branch, recording every test.
+          after_result=""; after=()
+          if [[ -n "$pr" && -n "${SPECS// /}" ]]; then
+            branch=$(jq -r .headRefName <<<"$pr")
+            git fetch -q origin "$branch"
+            git switch -q --detach FETCH_HEAD
+            # Untracked override config at the repo root (same testDir), never committed.
+            printf '%s\n' "import base from './playwright.config';" \
+              "export default { ...base, use: { ...base.use, video: 'on' as const } };" > playwright.evidence.config.ts
+            # shellcheck disable=SC2086
+            if npx playwright test -c playwright.evidence.config.ts $SPECS --retries=0 --workers=1 \
+                 --reporter=line --output="$RUNNER_TEMP/after-results" > "$RUNNER_TEMP/after.log" 2>&1; then
+              after_result="✅ $(grep -Eo '[0-9]+ passed' "$RUNNER_TEMP/after.log" | tail -n1)"
+            else
+              after_result="❌ $(grep -Eo '[0-9]+ (failed|passed)' "$RUNNER_TEMP/after.log" | paste -sd ',' -)"
+            fi
+            rm -f playwright.evidence.config.ts
+            while IFS= read -r video; do
+              (( ${#after[@]} < 2 )) || break
+              n=$(( ${#after[@]} + 1 ))
+              to_gif "$video" "$media/after-$n.gif"
+              after+=("$(basename "$(dirname "$video")")")
+            done < <(find "$RUNNER_TEMP/after-results" -name video.webm ! -path '*-setup/*' 2>/dev/null | sort)
+          fi
+
+          # Publish the media on the orphan `triage-media` branch (one folder per triage run).
+          folder="$GITHUB_RUN_ID"; wt="$RUNNER_TEMP/triage-media"
+          if [[ -n "$(ls -A "$media")" ]]; then
+            if git ls-remote --exit-code --heads origin triage-media >/dev/null 2>&1; then
+              git fetch -q origin triage-media && git worktree add -q --detach "$wt" FETCH_HEAD
+            else
+              git worktree add -q --orphan -b triage-media-local "$wt"
+              printf '# Triage media\n\nVideos and screenshots attached to Claude triage PRs and issues.\n' > "$wt/README.md"
+            fi
+            mkdir -p "$wt/$folder"; cp "$media"/* "$wt/$folder/"
+            git -C "$wt" add -A
+            git -C "$wt" commit -q -m "media: triage run $GITHUB_RUN_ID"
+            git -C "$wt" push -q origin HEAD:triage-media
+          fi
+          raw="https://raw.githubusercontent.com/$REPO/triage-media/$folder"
+          tree="$GITHUB_SERVER_URL/$REPO/tree/triage-media/$folder"
+
+          # Evidence section (Markdown), then swap it into the body in place of the marker.
+          {
+            echo "## 🎬 Evidence"
+            echo
+            echo "### ❌ Before — the original failure"
+            for i in "${!before[@]}"; do
+              n=$((i + 1)); echo; echo "**${before[$i]}**"; echo
+              [[ -f "$media/before-$n.gif" ]] && echo "<img src=\"$raw/before-$n.gif\" width=\"640\" alt=\"Failure recording\">"
+              [[ -f "$media/before-$n.png" ]] && echo "<details><summary>Screenshot at the moment of failure</summary><img src=\"$raw/before-$n.png\" width=\"640\"></details>"
+            done
+            if [[ -n "$after_result" ]]; then
+              echo; echo "### ✅ After — the same specs re-run on this branch by the workflow"
+              echo; echo "**Result:** $after_result · \`${SPECS% }\` · independent of Claude's own run"
+              for i in "${!after[@]}"; do
+                n=$((i + 1)); echo
+                echo "<img src=\"$raw/after-$n.gif\" width=\"640\" alt=\"Recording of the fixed test\">"
+              done
+            fi
+            echo; echo "<sub>Recorded by the triage workflow · [all files]($tree) · [triage run]($GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID)</sub>"
+          } > "$RUNNER_TEMP/evidence.md"
+
+          if [[ -n "$pr" ]]; then kind=pr; number=$(jq -r .number <<<"$pr"); else kind=issue; number=$issue; fi
+          gh "$kind" view "$number" -R "$REPO" --json body --jq .body > "$RUNNER_TEMP/body.md"
+          marker='<!-- triage-evidence -->'
+          if grep -qF "$marker" "$RUNNER_TEMP/body.md"; then
+            awk -v f="$RUNNER_TEMP/evidence.md" -v m="$marker" \
+              'index($0, m) { while ((getline l < f) > 0) print l; next } { print }' \
+              "$RUNNER_TEMP/body.md" > "$RUNNER_TEMP/new-body.md"
+          else
+            { cat "$RUNNER_TEMP/body.md"; echo; cat "$RUNNER_TEMP/evidence.md"; } > "$RUNNER_TEMP/new-body.md"
+          fi
+          gh "$kind" edit "$number" -R "$REPO" --body-file "$RUNNER_TEMP/new-body.md"
+          echo "Evidence attached to $kind #$number"

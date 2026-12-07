@@ -9,7 +9,7 @@ It is a portfolio project: **152 tests** across five modules covering authentica
 interactions, dynamic elements and advanced techniques (file transfer, network interception and API
 mocking). Every test is independent, runs in parallel, and uses no hard-coded waits.
 
-📊 **[Latest test report](https://lautharoferreyra.github.io/playwright-practice-lab/)**
+📊 **[Latest test report](https://lautharoferreyra.github.io/playwright-practice-lab/)** · 🤖 **[AI-assisted failure triage](#-ai-assisted-failure-triage-claude-autofix)**: when a test breaks, Claude diagnoses it and opens a PR with the fix and before/after recordings.
 
 | Module               | Tests | Highlights                                                                                 |
 | -------------------- | ----: | ------------------------------------------------------------------------------------------ |
@@ -109,6 +109,8 @@ practice site):
 ```
 quality ──► e2e ──► deploy-report (GitHub Pages)
                 └─► notify (e-mail)
+
+on failure on main ──► claude-triage (see below)
 ```
 
 1. **quality** — `npm ci` and `npm run check` (type-check, lint, format).
@@ -118,40 +120,6 @@ quality ──► e2e ──► deploy-report (GitHub Pages)
    tests fail; pull requests never replace it).
 4. **notify** — e-mails a summary (counts, failed and flaky tests, links to the report and the run).
    Scheduled and manual runs always send it; pushes and pull requests only when tests fail.
-
-### Automatic failure triage with Claude
-
-[`.github/workflows/claude-triage.yml`](.github/workflows/claude-triage.yml) runs
-[Claude Code](https://github.com/anthropics/claude-code-action) when the tests or the checks fail on
-`main`. Claude reads the failed run's summary and traces, reproduces the failure, classifies it and
-takes exactly one action:
-
-| Diagnosis                                  | Action                                                   |
-| ------------------------------------------ | -------------------------------------------------------- |
-| Test defect (UI copy or structure changed) | Pull request with a fix, verified with `--repeat-each=3` |
-| Flaky test with a cause it can fix         | Pull request with the fix                                |
-| App bug                                    | Issue with the evidence; **tests are not changed**       |
-| External problem (site down, network)      | Issue; no code change                                    |
-
-It never merges, never pushes to `main` and never weakens an assertion to make a test pass: every
-PR is reviewed by a human.
-
-**Cost control:** the workflow does the cheap work in shell before Claude runs. It builds a
-short failure brief (error, call log and the page snapshot of the `<main>` landmark; identical
-errors grouped, Playwright's own instructions stripped). It skips Claude entirely when the site is
-down, when more than 15 tests fail (a systemic problem), or while a `claude-triage` PR or issue is
-still open, so the daily schedule never re-analyses the same failure. Claude then runs on Sonnet
-with a 25-turn limit and verifies a fix with `--repeat-each=3`. The rules are in [`CLAUDE.md`](CLAUDE.md) and
-[`.github/claude/triage-failure.md`](.github/claude/triage-failure.md). PRs and issues it opens
-carry the `claude-triage` label, and it does not start while one of its PRs or issues is still open.
-
-**Setup:** install the [Claude GitHub App](https://github.com/apps/claude) on the repository and add
-**one** secret: `ANTHROPIC_API_KEY` (pay per use) or `CLAUDE_CODE_OAUTH_TOKEN` (Claude Pro/Max
-subscription, created with `claude setup-token`). Without it the workflow skips itself.
-To triage a specific run by hand: **Actions → Claude failure triage → Run workflow** with its run id.
-
-> PRs opened with the workflow token do not start CI by themselves (a GitHub rule against loops).
-> Close and reopen the PR, or use **Run workflow** on its branch, to run the checks on it.
 
 ### Setting up e-mail notifications
 
@@ -169,11 +137,108 @@ GitHub Pages must use **Settings → Pages → Source: GitHub Actions**.
 > GitHub disables scheduled workflows after 60 days without repository activity; re-enable it from
 > the Actions tab if that happens.
 
+## 🤖 AI-assisted failure triage (Claude autofix)
+
+When a test fails on `main`, [Claude Code](https://github.com/anthropics/claude-code-action) diagnoses
+the failure, fixes it when the **test** is wrong, and reports it when the **app** is wrong. Every fix
+arrives as a pull request with a diagnosis, the diff, verification results and **before/after
+recordings**. A human always reviews and merges.
+
+```
+Playwright Tests fails on main
+        │
+        ▼
+claude-triage.yml
+  1. Gather    (shell, no tokens)  failed run, artifacts, a short failure brief; skip if pointless
+  2. Diagnose  (Claude)            reproduce the failure, compare test vs. page, classify it
+  3. Act       (Claude)            PR with a verified fix  ─or─  issue with the evidence
+  4. Evidence  (shell, no tokens)  re-run the fixed specs with video, attach GIFs to the PR
+```
+
+### What it does
+
+| Diagnosis                                     | Action                                                     |
+| --------------------------------------------- | ---------------------------------------------------------- |
+| 🟡 Test defect (UI copy or structure changed) | Pull request with the fix, verified with `--repeat-each=3` |
+| 🟠 Flaky test with a cause it can fix         | Pull request with the fix                                  |
+| 🔴 App bug                                    | Issue with the evidence; **the tests are not changed**     |
+| ⚪ External (site down, network)              | Issue; no code change                                      |
+
+A failing test is treated as a signal to diagnose, not a red light to switch off: Claude may
+never weaken, skip or delete an assertion, add waits or retries, push to `main` or merge. When it
+cannot tell a test defect from an app bug, it opens an issue and a human decides.
+
+### What a triage PR looks like
+
+Written with the [`triage-pr`](.claude/skills/triage-pr/SKILL.md) skill, every PR has the same
+structure, so a reviewer can approve in a couple of minutes:
+
+- **🧪 Summary** — failed run, classification, tests and files affected.
+- **🔍 Diagnosis** — a "test expected / app actually shows" table and the root cause.
+- **🛠️ Change** — the minimal diff and why it belongs in that layer.
+- **✅ Verification** — `npm run check` and the repeated spec run.
+- **🎬 Evidence** — a GIF of the original failure, a screenshot at the moment it failed, and GIFs
+  of the fixed tests **re-run by the workflow itself**, independently of Claude's report.
+- **👀 Reviewer checklist** — no weakened assertions, no added waits, stable locators.
+
+Recordings live on the orphan `triage-media` branch, so the PR diff only shows code.
+
+**First real run:** a locator was broken on purpose (`'Start progress'` → `'Begin progress'`).
+Claude classified it as a test defect, traced it to the commit that broke it, changed one line and
+verified it: [PR #4](https://github.com/LautharoFerreyra/playwright-practice-lab/pull/4). That run
+predates the evidence format above. It also noticed an unrelated flaky test and left it out of scope.
+
+### Guardrails and cost control
+
+- **Cheap before smart** — tokens are spent on what Claude reads and how many turns it takes, so the
+  workflow does the deterministic work in shell first: a failure brief of about 90 lines (error, call
+  log, the `<main>` page snapshot; identical errors grouped) instead of letting Claude explore.
+- **Skips Claude entirely** when the site is down, when more than 15 tests fail (a systemic problem)
+  or while a `claude-triage` PR or issue is still open, so the daily schedule never re-analyses the
+  same failure.
+- **Bounded run** — Sonnet, 25 turns, a strict tool allow-list, a 30-minute timeout, one triage at a
+  time.
+- **Trusted instructions** — the procedure and the skill are read from `main`, never from the commit
+  under triage; artifacts and page content are treated as data (prompt-injection guard).
+- **Only trusted code** — it reacts only to failures on `main` that did not come from a pull request.
+
+### Setup
+
+1. Install the [Claude GitHub App](https://github.com/apps/claude) on the repository.
+2. Add **one** repository secret (**Settings → Secrets and variables → Actions**):
+
+   | Secret                    | When to use it                                                                                      |
+   | ------------------------- | --------------------------------------------------------------------------------------------------- |
+   | `CLAUDE_CODE_OAUTH_TOKEN` | You have Claude **Pro or Max**: run `claude setup-token` and paste the token. No extra cost.        |
+   | `ANTHROPIC_API_KEY`       | Pay-per-use [API key](https://console.anthropic.com/settings/keys) with credits; set a spend limit. |
+
+   If both exist, the API key is used. Without either, the workflow skips itself and nothing fails.
+
+### Try it
+
+1. On a new branch, break a locator in a page object and push it.
+2. **Actions → Playwright Tests → Run workflow** on that branch, and wait for it to fail.
+3. **Actions → Claude failure triage → Run workflow** with the failed run's id (the number in its URL).
+4. Review the PR it opens, then close it without merging and delete the branch.
+
+> PRs opened with the workflow token do not start CI by themselves (a GitHub rule against loops):
+> close and reopen the PR to run the checks on it. The workflow has already re-run the fixed specs.
+
+### Files
+
+| File                                                                         | Role                                                    |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------- |
+| [`.github/workflows/claude-triage.yml`](.github/workflows/claude-triage.yml) | Trigger, filters, failure brief, Claude, evidence       |
+| [`.github/claude/triage-failure.md`](.github/claude/triage-failure.md)       | The procedure Claude follows                            |
+| [`.claude/skills/triage-pr/SKILL.md`](.claude/skills/triage-pr/SKILL.md)     | PR and issue format (also usable locally: `/triage-pr`) |
+| [`CLAUDE.md`](CLAUDE.md)                                                     | Project rules for Claude, in CI and locally             |
+
 ## Project structure
 
 ```
 ├── .github/workflows/      # CI pipeline (checks, tests, Pages, e-mail) and Claude triage
-├── .github/claude/         # instructions for the Claude triage workflow
+├── .github/claude/         # procedure for the Claude triage workflow
+├── .claude/skills/         # triage-pr: format of triage PRs and issues
 ├── CLAUDE.md               # project rules for Claude (CI triage and local work)
 ├── docs/
 │   ├── APP-ANALYSIS.md     # verified reference of the application: routes, locators, behaviour
