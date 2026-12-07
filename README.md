@@ -119,6 +119,33 @@ quality ──► e2e ──► deploy-report (GitHub Pages)
 4. **notify** — e-mails a summary (counts, failed and flaky tests, links to the report and the run).
    Scheduled and manual runs always send it; pushes and pull requests only when tests fail.
 
+### Automatic failure triage with Claude
+
+[`.github/workflows/claude-triage.yml`](.github/workflows/claude-triage.yml) runs
+[Claude Code](https://github.com/anthropics/claude-code-action) when the tests or the checks fail on
+`main`. Claude reads the failed run's summary and traces, reproduces the failure, classifies it and
+takes exactly one action:
+
+| Diagnosis                                  | Action                                                   |
+| ------------------------------------------ | -------------------------------------------------------- |
+| Test defect (UI copy or structure changed) | Pull request with a fix, verified with `--repeat-each=5` |
+| Flaky test with a cause it can fix         | Pull request with the fix                                |
+| App bug                                    | Issue with the evidence; **tests are not changed**       |
+| External problem (site down, network)      | Issue; no code change                                    |
+
+It never merges, never pushes to `main` and never weakens an assertion to make a test pass: every
+PR is reviewed by a human. The rules are in [`CLAUDE.md`](CLAUDE.md) and
+[`.github/claude/triage-failure.md`](.github/claude/triage-failure.md). PRs and issues it opens
+carry the `claude-triage` label, and it does not start while one of its PRs is still open.
+
+**Setup:** install the [Claude GitHub App](https://github.com/apps/claude) on the repository and add
+**one** secret: `ANTHROPIC_API_KEY` (pay per use) or `CLAUDE_CODE_OAUTH_TOKEN` (Claude Pro/Max
+subscription, created with `claude setup-token`). Without it the workflow skips itself.
+To triage a specific run by hand: **Actions → Claude failure triage → Run workflow** with its run id.
+
+> PRs opened with the workflow token do not start CI by themselves (a GitHub rule against loops).
+> Close and reopen the PR, or use **Run workflow** on its branch, to run the checks on it.
+
 ### Setting up e-mail notifications
 
 The `notify` job skips itself until these repository secrets exist
@@ -138,7 +165,9 @@ GitHub Pages must use **Settings → Pages → Source: GitHub Actions**.
 ## Project structure
 
 ```
-├── .github/workflows/      # CI pipeline: checks, tests, report on Pages, e-mail
+├── .github/workflows/      # CI pipeline (checks, tests, Pages, e-mail) and Claude triage
+├── .github/claude/         # instructions for the Claude triage workflow
+├── CLAUDE.md               # project rules for Claude (CI triage and local work)
 ├── docs/
 │   ├── APP-ANALYSIS.md     # verified reference of the application: routes, locators, behaviour
 │   ├── ARCHITECTURE.md     # design, layers, conventions and technical decisions

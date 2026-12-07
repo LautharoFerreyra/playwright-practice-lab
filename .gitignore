@@ -6,6 +6,7 @@ node_modules/
 /playwright-report/
 /blob-report/
 /reports/
+/ci-artifacts/
 /playwright/.cache/
 /playwright/.auth/
 

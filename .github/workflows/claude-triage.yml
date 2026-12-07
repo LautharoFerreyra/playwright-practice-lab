@@ -1,0 +1,168 @@
+name: Claude failure triage
+
+# When "Playwright Tests" fails on main, Claude Code diagnoses the failure and either opens a PR
+# with a verified fix (test defect / flaky test) or an issue (app bug / external problem).
+# It never merges: a human reviews every PR. Instructions: .github/claude/triage-failure.md
+#
+# Requires the Claude GitHub App on the repository and ONE of these secrets:
+#   ANTHROPIC_API_KEY  or  CLAUDE_CODE_OAUTH_TOKEN
+# Without them the workflow skips itself with a notice.
+
+on:
+  workflow_run:
+    workflows: ['Playwright Tests']
+    types: [completed]
+  # Manual triage of any failed run (also how to test this workflow safely).
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'ID of the failed "Playwright Tests" run (the number in its URL)'
+        required: true
+        type: string
+
+permissions:
+  contents: write # push the claude/fix-* branch
+  pull-requests: write # open the fix PR
+  issues: write # open an issue for app bugs / external problems
+  actions: read # read the failed run and download its artifacts
+  id-token: write # Claude GitHub App authentication (OIDC)
+
+env:
+  CLAUDE_ARGS: >-
+    --max-turns 60
+    --permission-mode acceptEdits
+    --allowedTools "Read,Glob,Grep,Edit,Write,Bash(npx playwright test:*),Bash(npm run check),Bash(npm run lint:fix),Bash(npm run format),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git switch:*),Bash(git add:*),Bash(git commit:*),Bash(git push:*),Bash(gh pr list:*),Bash(gh issue list:*),Bash(gh pr create:*),Bash(gh issue create:*),Bash(ls:*),Bash(cat:*)"
+
+concurrency:
+  group: claude-triage
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    name: Diagnose and fix
+    # Automatic: only failed runs on main that did not come from a pull request
+    # (no fork or untrusted code ever reaches this job). Manual: any run, by a maintainer.
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' || (
+        github.event.workflow_run.conclusion == 'failure' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.event != 'pull_request'
+      ) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Resolve the failed run and decide whether to triage
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+          HAS_API_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          HAS_OAUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          run_json=$(gh api "repos/$REPO/actions/runs/$RUN_ID")
+          failed_jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" \
+            --jq '[.jobs[] | select(.conclusion == "failure") | .name] | join(", ")')
+          {
+            echo "id=$RUN_ID"
+            echo "url=$(jq -r .html_url <<<"$run_json")"
+            echo "sha=$(jq -r .head_sha <<<"$run_json")"
+            echo "branch=$(jq -r .head_branch <<<"$run_json")"
+            echo "event=$(jq -r .event <<<"$run_json")"
+            echo "failed_jobs=$failed_jobs"
+          } >> "$GITHUB_OUTPUT"
+
+          skip() { echo "::notice::Triage skipped: $1"; echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0; }
+
+          # Only failures Claude can act on: the checks or the tests (not Pages / e-mail problems).
+          [[ "$failed_jobs" == *"Type-check, lint & format"* || "$failed_jobs" == *"E2E tests"* ]] \
+            || skip "no check or test job failed (failed jobs: ${failed_jobs:-none})."
+          [[ "$HAS_API_KEY" == "true" || "$HAS_OAUTH" == "true" ]] \
+            || skip "set the ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN secret to enable it."
+          open=$(gh pr list -R "$REPO" --label claude-triage --state open --json number --jq length)
+          [[ "$open" == "0" ]] || skip "a claude-triage PR is already open; review it first."
+
+          echo "auth=$([[ "$HAS_API_KEY" == "true" ]] && echo api_key || echo oauth)" >> "$GITHUB_OUTPUT"
+          {
+            echo "prompt<<PROMPT_EOF"
+            echo "Read .github/claude/triage-failure.md and follow it exactly. Project rules: CLAUDE.md."
+            echo
+            echo "Failed run: $(jq -r .html_url <<<"$run_json")"
+            echo "Run id: $RUN_ID"
+            echo "Trigger: $(jq -r .event <<<"$run_json") on $(jq -r .head_branch <<<"$run_json")"
+            echo "Commit: $(jq -r .head_sha <<<"$run_json")"
+            echo "Failed jobs: $failed_jobs"
+            echo "PROMPT_EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "proceed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the failed commit
+        if: steps.run.outputs.proceed == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.run.outputs.sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        if: steps.run.outputs.proceed == 'true'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies and Chromium
+        if: steps.run.outputs.proceed == 'true'
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Download the failed run's summary
+        if: steps.run.outputs.proceed == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: run-summary
+          path: ci-artifacts/run-summary
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+
+      - name: Download traces and screenshots of the failed tests
+        if: steps.run.outputs.proceed == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: test-results
+          path: ci-artifacts/test-results
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+
+      - name: Prepare git identity and the triage label
+        if: steps.run.outputs.proceed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config --global user.name "claude[bot]"
+          git config --global user.email "claude[bot]@users.noreply.github.com"
+          gh label create claude-triage --color 7057FF --force \
+            --description "Opened automatically by Claude failure triage"
+
+      # Same step twice: the action takes exactly one credential, so the one that is set is used.
+      - name: Triage with Claude (API key)
+        if: steps.run.outputs.proceed == 'true' && steps.run.outputs.auth == 'api_key'
+        uses: anthropics/claude-code-action@v1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: ${{ steps.run.outputs.prompt }}
+          claude_args: ${{ env.CLAUDE_ARGS }}
+
+      - name: Triage with Claude (subscription token)
+        if: steps.run.outputs.proceed == 'true' && steps.run.outputs.auth == 'oauth'
+        uses: anthropics/claude-code-action@v1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: ${{ steps.run.outputs.prompt }}
+          claude_args: ${{ env.CLAUDE_ARGS }}
