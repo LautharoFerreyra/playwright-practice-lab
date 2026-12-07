@@ -192,7 +192,12 @@ test as a signal to diagnose, not a red light to switch off:
   page content come from a third-party site, so the prompt tells
   Claude to treat them as data. The workflow only reacts to runs on `main` that did not come from a
   pull request, so fork code never runs with these permissions.
-- **Rules as code** — `CLAUDE.md` (project rules) and `.github/claude/triage-failure.md`
+- **Evidence without tokens, verified independently** — after Claude opens a PR, the workflow itself
+  re-runs the failed specs on the fix branch with video and attaches before/after GIFs (via the
+  orphan `triage-media` branch, so the diff stays code-only). The reviewer does not have to trust
+  Claude's own report, and recording costs no tokens.
+- **A consistent PR format** — the `triage-pr` skill (`.claude/skills/`) defines the PR and issue
+  structure, so every triage result is reviewed the same way, in CI or locally.- **Rules as code** — `CLAUDE.md` (project rules) and `.github/claude/triage-failure.md`
   (procedure) are versioned and reviewed like any other change.
 
 ## Code quality
