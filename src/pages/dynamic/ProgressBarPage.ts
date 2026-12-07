@@ -16,7 +16,7 @@ export class ProgressBarPage extends BasePage {
     this.progressBar = this.main.getByRole('progressbar', { name: 'Upload progress' });
     this.progressValue = this.main.getByTestId('progress-value');
     this.result = this.main.getByTestId('progress-result');
-    this.startButton = this.main.getByRole('button', { name: 'Begin progress' });
+    this.startButton = this.main.getByRole('button', { name: 'Start progress' });
     this.stopButton = this.main.getByRole('button', { name: 'Stop' });
   }
 
