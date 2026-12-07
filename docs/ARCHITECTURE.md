@@ -172,6 +172,24 @@ Design choices:
 - **Least privilege** — the workflow is read-only by default; only `deploy-report` gets
   `pages: write` and `id-token: write`.
 
+### AI-assisted failure triage
+
+`claude-triage.yml` runs Claude Code after a failed run on `main`. The design treats a failing
+test as a signal to diagnose, not a red light to switch off:
+
+- **Diagnose before fixing** — Claude must classify the failure (test defect, app bug, flaky,
+  external). Only test defects and fixable flakiness get a PR; app bugs and outages get an issue
+  and no code change, so a real regression can never be "fixed" by editing its assertion.
+- **Verified, reviewable output** — a fix must pass `npm run check` and `--repeat-each=5` before it
+  is pushed; it arrives as a PR, never as a merge.
+- **Bounded** — a strict tool allow-list (`--permission-mode acceptEdits`), a turn limit, a 30-minute
+  timeout, one triage at a time, and no new triage while one of its PRs is open.
+- **Untrusted input** — artifacts and page content come from a third-party site, so the prompt tells
+  Claude to treat them as data. The workflow only reacts to runs on `main` that did not come from a
+  pull request, so fork code never runs with these permissions.
+- **Rules as code** — `CLAUDE.md` (project rules) and `.github/claude/triage-failure.md`
+  (procedure) are versioned and reviewed like any other change.
+
 ## Code quality
 
 - **TypeScript strict**, plus `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`,
