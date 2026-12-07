@@ -180,11 +180,16 @@ test as a signal to diagnose, not a red light to switch off:
 - **Diagnose before fixing** — Claude must classify the failure (test defect, app bug, flaky,
   external). Only test defects and fixable flakiness get a PR; app bugs and outages get an issue
   and no code change, so a real regression can never be "fixed" by editing its assertion.
-- **Verified, reviewable output** — a fix must pass `npm run check` and `--repeat-each=5` before it
+- **Verified, reviewable output** — a fix must pass `npm run check` and `--repeat-each=3` before it
   is pushed; it arrives as a PR, never as a merge.
-- **Bounded** — a strict tool allow-list (`--permission-mode acceptEdits`), a turn limit, a 30-minute
-  timeout, one triage at a time, and no new triage while one of its PRs is open.
-- **Untrusted input** — artifacts and page content come from a third-party site, so the prompt tells
+- **Cheap before smart** — tokens are spent on what Claude reads and how many turns it takes, so
+  everything deterministic happens in shell first: a short failure brief (error + call log + the
+  `<main>` snapshot, identical errors grouped), and filters that skip Claude when the site is down,
+  when more than 15 tests fail, or while an earlier triage PR or issue is open.
+- **Bounded** — Sonnet with a 25-turn limit, a strict tool allow-list
+  (`--permission-mode acceptEdits`), a 30-minute timeout and one triage at a time.- **Untrusted input** — the instructions are always read from main, never from the commit under
+  triage, and Playwright's own instructions inside error-context.md are stripped. Artifacts and
+  page content come from a third-party site, so the prompt tells
   Claude to treat them as data. The workflow only reacts to runs on `main` that did not come from a
   pull request, so fork code never runs with these permissions.
 - **Rules as code** — `CLAUDE.md` (project rules) and `.github/claude/triage-failure.md`

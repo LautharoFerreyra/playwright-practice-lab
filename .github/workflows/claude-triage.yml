@@ -4,6 +4,10 @@ name: Claude failure triage
 # with a verified fix (test defect / flaky test) or an issue (app bug / external problem).
 # It never merges: a human reviews every PR. Instructions: .github/claude/triage-failure.md
 #
+# Cost control: everything that can be done in shell (gathering the failure, filtering out cases
+# Claude cannot help with) happens before Claude runs, and Claude gets a short brief, a smaller
+# model and a turn limit.
+#
 # Requires the Claude GitHub App on the repository and ONE of these secrets:
 #   ANTHROPIC_API_KEY  or  CLAUDE_CODE_OAUTH_TOKEN
 # Without them the workflow skips itself with a notice.
@@ -28,10 +32,14 @@ permissions:
   id-token: write # Claude GitHub App authentication (OIDC)
 
 env:
+  # Above this many failed tests the cause is systemic (site, network, config), not one test.
+  MAX_FAILED_TESTS: 15
+  SITE_URL: https://playwright-playground.com/
   CLAUDE_ARGS: >-
-    --max-turns 60
+    --model claude-sonnet-5-5
+    --max-turns 25
     --permission-mode acceptEdits
-    --allowedTools "Read,Glob,Grep,Edit,Write,Bash(npx playwright test:*),Bash(npm run check),Bash(npm run lint:fix),Bash(npm run format),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git switch:*),Bash(git add:*),Bash(git commit:*),Bash(git push:*),Bash(gh pr list:*),Bash(gh issue list:*),Bash(gh pr create:*),Bash(gh issue create:*),Bash(ls:*),Bash(cat:*)"
+    --allowedTools "Read,Glob,Grep,Edit,Write,Bash(npx playwright test:*),Bash(npm run check),Bash(npm run lint:fix),Bash(npm run format),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git switch:*),Bash(git add:*),Bash(git commit:*),Bash(git push:*),Bash(gh pr create:*),Bash(gh issue create:*),Bash(ls:*)"
 
 concurrency:
   group: claude-triage
@@ -80,21 +88,13 @@ jobs:
             || skip "no check or test job failed (failed jobs: ${failed_jobs:-none})."
           [[ "$HAS_API_KEY" == "true" || "$HAS_OAUTH" == "true" ]] \
             || skip "set the ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN secret to enable it."
-          open=$(gh pr list -R "$REPO" --label claude-triage --state open --json number --jq length)
-          [[ "$open" == "0" ]] || skip "a claude-triage PR is already open; review it first."
+          # One open triage result at a time: never analyse the same failure again every day.
+          open_prs=$(gh pr list -R "$REPO" --label claude-triage --state open --json number --jq length)
+          open_issues=$(gh issue list -R "$REPO" --label claude-triage --state open --json number --jq length)
+          [[ "$open_prs" == "0" && "$open_issues" == "0" ]] \
+            || skip "a claude-triage PR or issue is still open; resolve it first."
 
           echo "auth=$([[ "$HAS_API_KEY" == "true" ]] && echo api_key || echo oauth)" >> "$GITHUB_OUTPUT"
-          {
-            echo "prompt<<PROMPT_EOF"
-            echo "Read .github/claude/triage-failure.md and follow it exactly. Project rules: CLAUDE.md."
-            echo
-            echo "Failed run: $(jq -r .html_url <<<"$run_json")"
-            echo "Run id: $RUN_ID"
-            echo "Trigger: $(jq -r .event <<<"$run_json") on $(jq -r .head_branch <<<"$run_json")"
-            echo "Commit: $(jq -r .head_sha <<<"$run_json")"
-            echo "Failed jobs: $failed_jobs"
-            echo "PROMPT_EOF"
-          } >> "$GITHUB_OUTPUT"
           echo "proceed=true" >> "$GITHUB_OUTPUT"
 
       - name: Check out the failed commit
@@ -103,18 +103,6 @@ jobs:
         with:
           ref: ${{ steps.run.outputs.sha }}
           fetch-depth: 0
-
-      - uses: actions/setup-node@v4
-        if: steps.run.outputs.proceed == 'true'
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-
-      - name: Install dependencies and Chromium
-        if: steps.run.outputs.proceed == 'true'
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
 
       - name: Download the failed run's summary
         if: steps.run.outputs.proceed == 'true'
@@ -126,7 +114,7 @@ jobs:
           run-id: ${{ steps.run.outputs.id }}
           github-token: ${{ github.token }}
 
-      - name: Download traces and screenshots of the failed tests
+      - name: Download the failed tests' page snapshots
         if: steps.run.outputs.proceed == 'true'
         continue-on-error: true
         uses: actions/download-artifact@v4
@@ -136,33 +124,123 @@ jobs:
           run-id: ${{ steps.run.outputs.id }}
           github-token: ${{ github.token }}
 
-      - name: Prepare git identity and the triage label
+      # Free (no tokens): build a short brief and filter out what Claude cannot fix.
+      - name: Build the failure brief and filter
+        id: brief
         if: steps.run.outputs.proceed == 'true'
         env:
+          RUN_URL: ${{ steps.run.outputs.url }}
+          FAILED_JOBS: ${{ steps.run.outputs.failed_jobs }}
+        run: |
+          set -euo pipefail
+          skip() { echo "::notice::Triage skipped: $1"; echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          cd ci-artifacts
+
+          # First attempt of each failed test only (retries repeat the same failure).
+          mapfile -t failed < <(find test-results -mindepth 1 -maxdepth 1 -type d ! -name '*-retry*' 2>/dev/null | sort)
+          echo "Failed tests with evidence: ${#failed[@]}"
+          (( ${#failed[@]} <= MAX_FAILED_TESTS )) \
+            || skip "${#failed[@]} tests failed: a systemic problem (site, network, config), not a test to fix."
+          # Retries so a one-second network blip does not skip a real triage.
+          curl -sf -o /dev/null --max-time 20 --retry 3 --retry-all-errors --retry-delay 5 "$SITE_URL" \
+            || skip "$SITE_URL is not reachable right now; nothing for Claude to fix."
+
+          # Instructions always come from main, never from the commit under triage.
+          git -C .. show origin/main:.github/claude/triage-failure.md > triage-procedure.md
+
+          {
+            echo "# Failure brief"
+            echo
+            echo "Run: $RUN_URL"
+            echo "Failed jobs: $FAILED_JOBS"
+            echo
+            [[ -f run-summary/summary.md ]] && cat run-summary/summary.md
+            shown=0
+            declare -A seen=()
+            for dir in "${failed[@]}"; do
+              [[ -f "$dir/error-context.md" ]] || continue
+              # Same error as a test already shown → name it, do not repeat the snapshot.
+              key=$(awk '/^# Error details/{e=1;next} e&&/^```/{if(++n==2)exit} e' "$dir/error-context.md" | md5sum | cut -d' ' -f1)
+              if [[ -n "${seen[$key]:-}" ]]; then
+                echo; echo "## Same error as ${seen[$key]}: $(basename "$dir")"; continue
+              fi
+              seen[$key]=$(basename "$dir")
+              (( shown < 5 )) || { echo; echo "(…more failed tests omitted)"; break; }
+              shown=$((shown + 1))
+              echo
+              echo "## Evidence: $(basename "$dir")"
+              echo
+              # Keep test info, error and the page snapshot from the <main> landmark (≤ 80 lines).
+              # Drop Playwright's own "# Instructions" (instructions inside data), the site's
+              # navigation and "# Test source" (Claude opens the spec itself).
+              awk '
+                /^# / { section = $0; inmain = 0; shown = 0; fences = 0 }
+                # Error details: the message and call log only (assertion errors append a full-page snapshot).
+                section ~ /^# Error details/ { if (/^```/) fences++; if (fences < 2 || (fences == 2 && /^```/)) print; next }
+                section ~ /^# (Instructions|Test source)/ { next }
+                section ~ /^# Page snapshot/ {
+                  if (/^# |^```/) { print; next }
+                  if (/^[[:space:]]*- main( |:|$)/) inmain = 1
+                  if (inmain && shown++ < 80) print
+                  next
+                }
+                { print }
+              ' "$dir/error-context.md"
+            done
+          } > failure-brief.md
+          echo "Brief: $(wc -l < failure-brief.md) lines"
+          echo "proceed=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        if: steps.brief.outputs.proceed == 'true'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies and Chromium
+        if: steps.brief.outputs.proceed == 'true'
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Prepare git identity, the triage label and the prompt
+        id: prompt
+        if: steps.brief.outputs.proceed == 'true'
+        env:
           GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ steps.run.outputs.id }}
+          RUN_URL: ${{ steps.run.outputs.url }}
+          BRANCH: ${{ steps.run.outputs.branch }}
+          SHA: ${{ steps.run.outputs.sha }}
         run: |
           git config --global user.name "claude[bot]"
           git config --global user.email "claude[bot]@users.noreply.github.com"
           gh label create claude-triage --color 7057FF --force \
             --description "Opened automatically by Claude failure triage"
+          {
+            echo "prompt<<PROMPT_EOF"
+            echo "Follow ci-artifacts/triage-procedure.md exactly. Start from ci-artifacts/failure-brief.md."
+            echo "Failed run: $RUN_URL (id $RUN_ID), branch $BRANCH, commit $SHA."
+            echo "PROMPT_EOF"
+          } >> "$GITHUB_OUTPUT"
 
       # Same step twice: the action takes exactly one credential, so the one that is set is used.
       - name: Triage with Claude (API key)
-        if: steps.run.outputs.proceed == 'true' && steps.run.outputs.auth == 'api_key'
+        if: steps.brief.outputs.proceed == 'true' && steps.run.outputs.auth == 'api_key'
         uses: anthropics/claude-code-action@v1
         env:
           GH_TOKEN: ${{ github.token }}
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          prompt: ${{ steps.run.outputs.prompt }}
+          prompt: ${{ steps.prompt.outputs.prompt }}
           claude_args: ${{ env.CLAUDE_ARGS }}
 
       - name: Triage with Claude (subscription token)
-        if: steps.run.outputs.proceed == 'true' && steps.run.outputs.auth == 'oauth'
+        if: steps.brief.outputs.proceed == 'true' && steps.run.outputs.auth == 'oauth'
         uses: anthropics/claude-code-action@v1
         env:
           GH_TOKEN: ${{ github.token }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          prompt: ${{ steps.run.outputs.prompt }}
+          prompt: ${{ steps.prompt.outputs.prompt }}
           claude_args: ${{ env.CLAUDE_ARGS }}

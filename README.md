@@ -128,15 +128,22 @@ takes exactly one action:
 
 | Diagnosis                                  | Action                                                   |
 | ------------------------------------------ | -------------------------------------------------------- |
-| Test defect (UI copy or structure changed) | Pull request with a fix, verified with `--repeat-each=5` |
+| Test defect (UI copy or structure changed) | Pull request with a fix, verified with `--repeat-each=3` |
 | Flaky test with a cause it can fix         | Pull request with the fix                                |
 | App bug                                    | Issue with the evidence; **tests are not changed**       |
 | External problem (site down, network)      | Issue; no code change                                    |
 
 It never merges, never pushes to `main` and never weakens an assertion to make a test pass: every
-PR is reviewed by a human. The rules are in [`CLAUDE.md`](CLAUDE.md) and
+PR is reviewed by a human.
+
+**Cost control:** the workflow does the cheap work in shell before Claude runs. It builds a
+short failure brief (error, call log and the page snapshot of the `<main>` landmark; identical
+errors grouped, Playwright's own instructions stripped). It skips Claude entirely when the site is
+down, when more than 15 tests fail (a systemic problem), or while a `claude-triage` PR or issue is
+still open, so the daily schedule never re-analyses the same failure. Claude then runs on Sonnet
+with a 25-turn limit and verifies a fix with `--repeat-each=3`. The rules are in [`CLAUDE.md`](CLAUDE.md) and
 [`.github/claude/triage-failure.md`](.github/claude/triage-failure.md). PRs and issues it opens
-carry the `claude-triage` label, and it does not start while one of its PRs is still open.
+carry the `claude-triage` label, and it does not start while one of its PRs or issues is still open.
 
 **Setup:** install the [Claude GitHub App](https://github.com/apps/claude) on the repository and add
 **one** secret: `ANTHROPIC_API_KEY` (pay per use) or `CLAUDE_CODE_OAUTH_TOKEN` (Claude Pro/Max
